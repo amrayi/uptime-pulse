@@ -43,6 +43,10 @@ The image runs as a non-root user and starts exactly one Uvicorn worker. The app
 - An incident opens after `FAILURE_THRESHOLD` consecutive failed checks, closes on the first success, and triggers configured Telegram, Discord, and/or generic webhook notifications. Each delivery attempts up to three times with exponential backoff. `/api/incidents` is admin-only; `/incidents` shows recent incidents for public monitors. `/api/notifications/test` sends a test alert to configured channels.
 - Admin API calls are rate-limited in memory per client address. This limit resets on process restart and is intended as a basic safeguard, not a distributed rate limiter.
 
-The scheduler runs in the web process, so keep exactly one worker and one service replica. If the platform sleeps the service, checks pause while it sleeps; use an always-on plan or an external scheduler for dependable uptime monitoring. This MVP currently supports HTTP monitors only; TCP/DNS/SSL, incidents/notifications, metrics, and badges remain later roadmap work.
+The scheduler runs in the web process, so keep exactly one worker and one service replica. If the platform sleeps the service, checks pause while it sleeps; use an always-on plan or an external scheduler for dependable uptime monitoring. Supported checks are HTTP, TCP (`host:port`), DNS (A/AAAA/CNAME lookup with optional expected value), and TLS/SSL (host or URL, default port 443). SSL expiry is exported as a metric and produces a notification under 14 days when a notifier is configured. Uptime badges are available at `/badge/{monitor_id}.svg?period=24h|7d|30d` and cached for one minute. Add one to a project README after replacing the example domain and monitor ID:
+
+```md
+![Uptime](https://status.example.com/badge/1.svg?period=24h)
+```
 
 For tests and linting, install `requirements-dev.txt`, then run `pytest` and `ruff check app tests migrations`.

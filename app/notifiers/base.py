@@ -9,6 +9,14 @@ from app.models import Incident, Monitor
 logger = logging.getLogger(__name__)
 
 
+def _notification_state(incident: Incident, recovered: bool) -> str:
+    if recovered:
+        return "recovered"
+    if incident.status == "ssl_expiring":
+        return incident.last_error or "SSL certificate expiring soon"
+    return "DOWN"
+
+
 class Notifier:
     name = "base"
 
@@ -47,7 +55,7 @@ class TelegramNotifier(JsonHttpNotifier):
         self.chat_id = chat_id
 
     async def send(self, monitor: Monitor, incident: Incident, recovered: bool) -> None:
-        state = "recovered" if recovered else "DOWN"
+        state = _notification_state(incident, recovered)
         text = f"{monitor.name}: {state}. {incident.last_error or ''}".strip()
         await self.post({"chat_id": self.chat_id, "text": text})
 
@@ -59,7 +67,7 @@ class DiscordNotifier(JsonHttpNotifier):
         self.endpoint = endpoint
 
     async def send(self, monitor: Monitor, incident: Incident, recovered: bool) -> None:
-        state = "recovered" if recovered else "DOWN"
+        state = _notification_state(incident, recovered)
         await self.post({"content": f"{monitor.name}: {state}. {incident.last_error or ''}"})
 
 
@@ -72,7 +80,13 @@ class WebhookNotifier(JsonHttpNotifier):
     async def send(self, monitor: Monitor, incident: Incident, recovered: bool) -> None:
         await self.post(
             {
-                "event": "monitor_recovered" if recovered else "monitor_down",
+                "event": (
+                    "monitor_recovered"
+                    if recovered
+                    else "ssl_expiring"
+                    if incident.status == "ssl_expiring"
+                    else "monitor_down"
+                ),
                 "monitor_id": monitor.id,
                 "monitor": monitor.name,
                 "target": monitor.target,
@@ -98,6 +112,24 @@ def configured_notifiers() -> list[Notifier]:
 async def notify(monitor: Monitor, incident: Incident, recovered: bool) -> None:
     for notifier in configured_notifiers():
         await notifier.send_with_retry(monitor, incident, recovered)
+
+
+async def notify_ssl_expiring(monitor: Monitor, days_remaining: int) -> bool:
+    from datetime import datetime, timezone
+
+    notifiers = configured_notifiers()
+    if not notifiers:
+        return False
+    incident = Incident(
+        id=0,
+        monitor_id=monitor.id,
+        started_at=datetime.now(timezone.utc),
+        status="ssl_expiring",
+        last_error=f"TLS certificate expires in {days_remaining} days",
+    )
+    for notifier in notifiers:
+        await notifier.send_with_retry(monitor, incident, recovered=False)
+    return True
 
 
 async def test_notifications() -> dict[str, bool]:

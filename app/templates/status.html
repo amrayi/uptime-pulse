@@ -20,6 +20,12 @@
     <div class="bars" aria-label="Recent check history">
       {% for check in monitor.history %}<i title="{{ check }}" style="background:{{ '#16a34a' if check else '#dc2626' }}"></i>{% endfor %}
     </div>
+    {% if monitor.response_points %}
+    <h3>Response time (relative scale)</h3>
+    <svg viewBox="0 0 600 100" role="img" aria-label="Recent response time chart" style="width:100%;height:100px">
+      <polyline fill="none" stroke="#2563eb" stroke-width="2" points="{{ monitor.response_points }}" />
+    </svg>
+    {% endif %}
   </article>
   {% else %}<p>No public monitors configured.</p>{% endfor %}
 </main>

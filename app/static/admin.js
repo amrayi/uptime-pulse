@@ -1,5 +1,18 @@
 const tokenInput = document.querySelector("#token");
 const message = document.querySelector("#message");
+const typeInput = document.querySelector("#type");
+const targetInput = document.querySelector("#target");
+const targetHints = {
+  http: "https://example.com/health",
+  tcp: "example.com:443",
+  dns: "example.com",
+  ssl: "example.com or https://example.com:443",
+};
+typeInput.onchange = () => {
+  targetInput.placeholder = targetHints[typeInput.value];
+  targetInput.type = typeInput.value === "http" ? "url" : "text";
+};
+typeInput.onchange();
 tokenInput.value = localStorage.getItem("admin_token") || "";
 
 function headers() {
@@ -29,14 +42,16 @@ async function loadMonitors() {
     edit.onclick = async () => {
       const name = prompt("Monitor name", monitor.name);
       if (name === null) return;
-      const target = prompt("HTTP URL", monitor.target);
+      const type = prompt("Type: http, tcp, dns, or ssl", monitor.type);
+      if (type === null) return;
+      const target = prompt("Target", monitor.target);
       if (target === null) return;
       const interval = Number(prompt("Interval in seconds", monitor.interval_seconds));
       if (!interval) return;
       const response = await fetch(`/api/monitors/${monitor.id}`, {
         method: "PATCH",
         headers: headers(),
-        body: JSON.stringify({ name, target, interval_seconds: interval }),
+        body: JSON.stringify({ name, type, target, interval_seconds: interval }),
       });
       if (!response.ok) message.textContent = (await response.json()).detail || "Update failed.";
       await loadMonitors();
