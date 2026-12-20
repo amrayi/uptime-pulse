@@ -1,52 +1,118 @@
 # Uptime Pulse
 
-A self-hosted uptime monitoring service and public status page. The implementation is being built in phases; this initial platform-compatibility phase provides a containerized FastAPI service and `/health` endpoint.
+Uptime Pulse is a single-service uptime monitor with a public status page. It periodically checks HTTP(S), TCP, DNS, and TLS endpoints; stores results and incidents; exposes Prometheus metrics; and sends incident notifications to Telegram, Discord, or a generic webhook.
 
-## Platform and deployment assumptions
+## Features
 
-- Bavrik's published docs say the service receives `PORT` (documented default: 3000), should listen on `0.0.0.0`, and supports a configurable health path. This project uses `/health` and honors `PORT` (falling back to 8000 for local use); configure the project's internal port to match the runtime value.
-- The workspace assistant's response supplied by the project owner states that managed PostgreSQL and persistent volumes are available, outbound internet is allowed, and the free tier has 256 MB RAM. These details are treated as workspace-specific operational input, not independently verified public documentation. Create PostgreSQL in the panel and provide its connection string via `DATABASE_URL` for deployment.
-- That same response indicates some projects may sleep. An in-process scheduler cannot provide reliable checks while the service sleeps; use an always-on plan or an external scheduler/worker for reliable monitoring. This service is deliberately single-process and single-worker.
-- Python base image mirror availability and package-index access were not confirmed in public docs. The Docker build uses `python:3.12-slim` and installs pinned packages from `requirements.txt`; validate build access in the workspace.
-- No credentials or real deployment values belong in the repository. Set `ADMIN_TOKEN` and `DATABASE_URL` as runtime environment variables.
+- Public status page at `/` with the latest state, 24-hour / 7-day / 30-day check-based uptime, recent check history, and a response-time sparkline.
+- Admin panel at `/admin` and Bearer-token REST endpoints for monitors, results, incidents, and test notifications.
+- HTTP expected-status and expected-keyword checks; TCP `host:port`; A/AAAA/CNAME DNS resolution with an optional expected value; TLS certificate expiry monitoring.
+- SSRF protections block private, loopback, link-local, and reserved addresses unless explicitly disabled with `ALLOW_PRIVATE_TARGETS=true`.
+- Alembic schema migrations run during application startup; SQLAlchemy supports SQLite for development and PostgreSQL for production.
+- Scheduled result retention, Prometheus metrics at `/metrics`, uptime SVG badges, and incident notifications after a configurable consecutive-failure threshold.
 
-## Local run
+## Architecture and process model
 
-Python 3.12 is expected by the project configuration.
+FastAPI serves the public page, admin interface, REST API, health check, metrics, and badge. SQLAlchemy persists monitors, checks, and incidents. APScheduler runs within the same application process and uses async checkers. HTTP/DNS/TCP/TLS checks share a result pipeline; incident transitions and notifier adapters are applied after each result.
+
+**Run one Uvicorn worker and one service replica.** Multiple workers or replicas each start a scheduler and can duplicate checks. If scaling out, move scheduling to a dedicated service or add leader election. Checks also stop while a sleeping service is asleep; use an always-on runtime or an external monitoring scheduler for dependable checks.
+
+## Local development
+
+Python 3.12 is the supported runtime.
 
 ```sh
 python -m venv .venv
 . .venv/bin/activate
-pip install -r requirements.txt
-ADMIN_TOKEN='use-a-long-random-secret' uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
+pip install -r requirements-dev.txt
+cp .env.example .env
+# Replace ADMIN_TOKEN in .env with a long random value.
+uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}" --workers 1
 ```
 
-Then request `http://localhost:8000/health`; the expected response is `{"status":"ok"}`.
+The app applies database migrations on startup. Open `http://localhost:8000/`; health is `GET /health`, and the interactive API docs are at `/docs`. Local default storage is `sqlite:///./data/pulse.db`.
 
-## Container
+### Tests and lint
+
+```sh
+ruff check app tests migrations
+pytest --cov=app --cov-report=term-missing --cov-fail-under=70
+```
+
+CI runs lint, tests with the 70% coverage gate, and a Docker build on every pull request to `main` and on pushes to `main` or `arena/**`.
+
+## Docker
 
 ```sh
 docker build -t uptime-pulse .
-docker run --rm -e PORT=8000 -e ADMIN_TOKEN='use-a-long-random-secret' -p 8000:8000 uptime-pulse
+docker run --rm -e PORT=8000 -e ADMIN_TOKEN='replace-with-a-long-random-secret' \
+  -p 8000:8000 uptime-pulse
 ```
 
-The image runs as a non-root user and starts exactly one Uvicorn worker. The application applies Alembic migrations at startup. Use managed PostgreSQL for production data; SQLite is intended for local development. The workspace owner reports that Bavrik offers managed PostgreSQL and persistent volumes, and that outbound internet access is enabled. Those workspace-specific details have not been independently verified from the public docs.
+The container runs as a non-root user, writes logs to stdout, exposes port 8000, binds to `0.0.0.0`, and starts one worker. Set the platform's service port to the same value it injects as `PORT`; `EXPOSE` is only a hint. The health endpoint is `/health` and returns 503 if the database is unavailable.
 
-## Current MVP functionality
+## Configuration
 
-- Admin API: `POST/GET /api/monitors`, `GET/PATCH/DELETE /api/monitors/{id}`, immediate check at `POST /api/monitors/{id}/check`, and result history at `GET /api/monitors/{id}/results`.
-- Admin auth: send `Authorization: Bearer $ADMIN_TOKEN`. The browser panel at `/admin` keeps the token in local storage; use it only on a trusted browser.
-- Public page at `/` and public JSON at `/api/status` show public monitor state and measured uptime for 24 hours, 7 days, and 30 days.
-- HTTP monitors are checked asynchronously; active monitors are restored from the database into APScheduler at startup. Unresolvable domains can be added and then register a failed check; private, loopback, link-local, and reserved destinations are rejected unless `ALLOW_PRIVATE_TARGETS=true`.
-- Result history older than `RETENTION_DAYS` is deleted daily. UTC timestamps are used.
-- `/metrics` exports Prometheus check totals/durations, monitor-up state, API RED metrics, and current scheduler job count. Monitor IDs are the bounded monitor labels.
-- An incident opens after `FAILURE_THRESHOLD` consecutive failed checks, closes on the first success, and triggers configured Telegram, Discord, and/or generic webhook notifications. Each delivery attempts up to three times with exponential backoff. `/api/incidents` is admin-only; `/incidents` shows recent incidents for public monitors. `/api/notifications/test` sends a test alert to configured channels.
-- Admin API calls are rate-limited in memory per client address. This limit resets on process restart and is intended as a basic safeguard, not a distributed rate limiter.
+All configuration is environment-based. Never commit `.env`, database credentials, notification tokens, or production values. `.env.example` contains placeholder values only.
 
-The scheduler runs in the web process, so keep exactly one worker and one service replica. If the platform sleeps the service, checks pause while it sleeps; use an always-on plan or an external scheduler for dependable uptime monitoring. Supported checks are HTTP, TCP (`host:port`), DNS (A/AAAA/CNAME lookup with optional expected value), and TLS/SSL (host or URL, default port 443). SSL expiry is exported as a metric and produces a notification under 14 days when a notifier is configured. Uptime badges are available at `/badge/{monitor_id}.svg?period=24h|7d|30d` and cached for one minute. Add one to a project README after replacing the example domain and monitor ID:
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `8000` | Listening port. The platform may inject its own value. |
+| `DATABASE_URL` | `sqlite:///./data/pulse.db` | SQLAlchemy database URL. PostgreSQL `postgres://` and `postgresql://` URLs are normalized to psycopg 3. |
+| `ADMIN_TOKEN` | **required** | Admin Bearer token; the app refuses to start when empty. |
+| `SITE_TITLE` | `Uptime Pulse` | Public page title. |
+| `BASE_URL` | empty | Canonical public URL for integrations/documentation. |
+| `RETENTION_DAYS` | `30` | Keep check results for this many days. |
+| `DEFAULT_INTERVAL` | `60` | Interval in seconds when not supplied. |
+| `MIN_INTERVAL` | `30` | Minimum allowed check interval. |
+| `FAILURE_THRESHOLD` | `2` | Consecutive failures required to open an incident. |
+| `ALLOW_PRIVATE_TARGETS` | `false` | Explicitly allow private/local targets; do not enable for untrusted admin users. |
+| `TELEGRAM_BOT_TOKEN` | empty | Telegram Bot API token. Configure with `TELEGRAM_CHAT_ID`. |
+| `TELEGRAM_CHAT_ID` | empty | Destination chat or channel ID. |
+| `DISCORD_WEBHOOK_URL` | empty | Discord incoming webhook. |
+| `GENERIC_WEBHOOK_URL` | empty | Generic JSON webhook endpoint. |
+| `LOG_LEVEL` | `INFO` | Python logging level. |
+| `MAX_MONITORS` | `50` | Maximum number of monitors per service. |
+
+Notification adapters retry three times with exponential backoff. A notifier failure is logged without failing the monitor check. Admin endpoints use a basic in-memory per-client rate limit; it resets on restart and is not a distributed rate limiter.
+
+## HTTP API overview
+
+Public:
+
+- `GET /` — public status page.
+- `GET /api/status` — JSON status for public monitors.
+- `GET /health` — application/database health.
+- `GET /metrics` — Prometheus exposition format. This endpoint is public in this release; restrict it at the edge if needed.
+- `GET /badge/{monitor_id}.svg?period=24h|7d|30d` — cached SVG badge for a public monitor.
+- `GET /incidents` — recent incidents for public monitors.
+
+Admin endpoints require `Authorization: Bearer <ADMIN_TOKEN>`:
+
+- `POST /api/monitors`, `GET /api/monitors`, `GET/PATCH/DELETE /api/monitors/{id}`
+- `POST /api/monitors/{id}/check`
+- `GET /api/monitors/{id}/results?from=<ISO-8601>&to=<ISO-8601>&limit=100`
+- `GET /api/incidents?status=open|resolved`
+- `POST /api/notifications/test`
+
+`/admin` stores the entered token in browser local storage. Use it only in a trusted browser and clear it when finished. Monitor targets are validated and checked against resolved IP ranges. A hostname that is currently unresolvable can be registered; its check will be recorded as failed until it resolves to a safe destination.
+
+### Badge example
+
+Replace the domain and monitor ID with your deployed service and a public monitor:
 
 ```md
 ![Uptime](https://status.example.com/badge/1.svg?period=24h)
 ```
 
-For tests and linting, install `requirements-dev.txt`, then run `pytest` and `ruff check app tests migrations`.
+## Bavrik deployment notes and assumptions
+
+The public Bavrik docs state that the service receives `PORT` (documented default 3000), must bind to `0.0.0.0`, supports a configurable health path, and builds a root `Dockerfile`. Configure the runtime port to match the injected `PORT`, and set the health path to `/health`.
+
+The project owner reports that their workspace offers managed PostgreSQL and persistent volumes, permits outbound internet, and has 256 MB RAM on the free tier. Those workspace-specific details are owner-provided and have not been independently verified against public platform docs. Create managed PostgreSQL in the panel and configure `DATABASE_URL` as a runtime secret before production use. The owner also reports that free-tier services may sleep; in-process scheduling is not reliable during sleep.
+
+The Docker build uses `python:3.12-slim` and pip. Public docs say base images are mirrored internally, but availability of this specific image and package-index access should be verified by the workspace build. A deployment/live-domain test has not been performed by this repository's CI.
+
+## Roadmap gaps
+
+This repository is not yet a substitute for a managed, multi-replica monitoring platform. The scheduler is single-process; rate limiting is in-memory; `/metrics` has no built-in token auth; notifications are best-effort; and live Bavrik deployment, real notification credentials, production PostgreSQL, and Prometheus/Grafana scraping must be configured and validated by the operator. Never put real secrets in issues, commits, or README examples.
