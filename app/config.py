@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     base_url: str = ""
     log_level: str = "INFO"
     max_monitors: int = 50
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    discord_webhook_url: str = ""
+    generic_webhook_url: str = ""
 
     @property
     def sqlalchemy_database_url(self) -> str:

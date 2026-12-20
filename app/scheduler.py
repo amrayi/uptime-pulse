@@ -7,6 +7,7 @@ from sqlalchemy import delete, select
 from app.checker import run_check
 from app.config import get_settings
 from app.db import SessionLocal
+from app.metrics import SCHEDULER_JOBS
 from app.models import CheckResult, Monitor
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,7 @@ def sync_jobs() -> None:
                 coalesce=True,
                 misfire_grace_time=30,
             )
+        SCHEDULER_JOBS.set(len(scheduler.get_jobs()))
     finally:
         db.close()
 

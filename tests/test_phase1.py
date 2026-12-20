@@ -4,9 +4,11 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from sqlalchemy import delete
 
+from app.auth import _REQUESTS
 from app.db import Base, SessionLocal, engine
 from app.main import app
 from app.models import CheckResult, Incident, Monitor
+from app.notifiers.base import test_notifications as run_test_notifications
 from app.scheduler import scheduler, sync_jobs
 
 
@@ -103,6 +105,64 @@ def test_unresolvable_domain_can_be_added_for_failed_check(client):
         headers=auth(),
     )
     assert response.status_code == 201, response.text
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_incident_opens_after_threshold_and_recovers_once(client):
+    route = respx.get("https://example.com/").mock(
+        side_effect=[Response(503), Response(500), Response(200)]
+    )
+    created = client.post(
+        "/api/monitors",
+        json={"name": "Incident monitor", "target": "https://example.com", "interval_seconds": 30},
+        headers=auth(),
+    ).json()
+    monitor_id = created["id"]
+    client.post(f"/api/monitors/{monitor_id}/check", headers=auth())
+    first = client.get("/api/incidents", headers=auth()).json()
+    assert first == []
+    client.post(f"/api/monitors/{monitor_id}/check", headers=auth())
+    opened = client.get("/api/incidents", headers=auth()).json()
+    assert len(opened) == 1 and opened[0]["status"] == "open"
+    client.post(f"/api/monitors/{monitor_id}/check", headers=auth())
+    resolved = client.get("/api/incidents", headers=auth()).json()
+    assert len(resolved) == 1 and resolved[0]["status"] == "resolved"
+    assert route.call_count == 3
+
+
+def test_admin_rate_limit(client):
+    _REQUESTS.clear()
+    try:
+        for _ in range(60):
+            response = client.get("/api/monitors", headers={"Authorization": "Bearer invalid"})
+            assert response.status_code == 401
+        blocked = client.get("/api/monitors", headers={"Authorization": "Bearer invalid"})
+        assert blocked.status_code == 429
+    finally:
+        _REQUESTS.clear()
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_configured_discord_notification(monkeypatch):
+    from app.config import Settings
+
+    settings = Settings(
+        admin_token="test-token", discord_webhook_url="https://discord.example/webhook"
+    )
+    monkeypatch.setattr("app.notifiers.base.get_settings", lambda: settings)
+    route = respx.post("https://discord.example/webhook").mock(return_value=Response(204))
+    result = await run_test_notifications()
+    assert result == {"discord": True}
+    assert route.call_count == 1
+
+
+def test_metrics_endpoint_exposes_prometheus_metrics(client):
+    response = client.get("/metrics")
+    assert response.status_code == 200
+    assert "uptime_http_requests_total" in response.text
+    assert "uptime_scheduler_jobs" in response.text
 
 
 def test_public_status_and_html_escape(client):

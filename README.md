@@ -39,6 +39,9 @@ The image runs as a non-root user and starts exactly one Uvicorn worker. The app
 - Public page at `/` and public JSON at `/api/status` show public monitor state and measured uptime for 24 hours, 7 days, and 30 days.
 - HTTP monitors are checked asynchronously; active monitors are restored from the database into APScheduler at startup. Unresolvable domains can be added and then register a failed check; private, loopback, link-local, and reserved destinations are rejected unless `ALLOW_PRIVATE_TARGETS=true`.
 - Result history older than `RETENTION_DAYS` is deleted daily. UTC timestamps are used.
+- `/metrics` exports Prometheus check totals/durations, monitor-up state, API RED metrics, and current scheduler job count. Monitor IDs are the bounded monitor labels.
+- An incident opens after `FAILURE_THRESHOLD` consecutive failed checks, closes on the first success, and triggers configured Telegram, Discord, and/or generic webhook notifications. Each delivery attempts up to three times with exponential backoff. `/api/incidents` is admin-only; `/incidents` shows recent incidents for public monitors. `/api/notifications/test` sends a test alert to configured channels.
+- Admin API calls are rate-limited in memory per client address. This limit resets on process restart and is intended as a basic safeguard, not a distributed rate limiter.
 
 The scheduler runs in the web process, so keep exactly one worker and one service replica. If the platform sleeps the service, checks pause while it sleeps; use an always-on plan or an external scheduler for dependable uptime monitoring. This MVP currently supports HTTP monitors only; TCP/DNS/SSL, incidents/notifications, metrics, and badges remain later roadmap work.
 
