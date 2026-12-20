@@ -7,7 +7,7 @@ from pathlib import Path
 from alembic import command
 from alembic.config import Config
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select, text
@@ -17,7 +17,9 @@ from app.auth import require_admin
 from app.checker import run_check
 from app.config import get_settings
 from app.db import get_db
-from app.models import CheckResult, Monitor
+from app.metrics import HTTP_REQUEST_DURATION, HTTP_REQUESTS_TOTAL, metrics_payload
+from app.models import CheckResult, Incident, Monitor
+from app.notifiers.base import test_notifications
 from app.scheduler import start_scheduler, stop_scheduler, sync_jobs
 from app.schemas import MonitorCreate, MonitorPatch, MonitorRead
 from app.security import assert_public_http_target
@@ -45,6 +47,25 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title=get_settings().site_title, lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
+
+
+@app.middleware("http")
+async def collect_api_metrics(request: Request, call_next):
+    started = datetime.now(timezone.utc)
+    response = await call_next(request)
+    route = request.scope.get("route")
+    path = route.path if route else "unmatched"
+    method = request.method
+    HTTP_REQUESTS_TOTAL.labels(method=method, path=path, status=str(response.status_code)).inc()
+    elapsed = (datetime.now(timezone.utc) - started).total_seconds()
+    HTTP_REQUEST_DURATION.labels(method=method, path=path).observe(elapsed)
+    return response
+
+
+@app.get("/metrics")
+def metrics():
+    payload, content_type = metrics_payload()
+    return Response(content=payload, media_type=content_type)
 
 
 @app.get("/health")
@@ -127,6 +148,32 @@ def status_page(request: Request, db: Session = Depends(get_db)):
         request=request,
         name="status.html",
         context={"request": request, "title": get_settings().site_title, "monitors": cards},
+    )
+
+
+@app.get("/incidents", response_class=HTMLResponse)
+def incident_history(request: Request, db: Session = Depends(get_db)):
+    rows = db.execute(
+        select(Incident, Monitor.name)
+        .join(Monitor)
+        .where(Monitor.is_public.is_(True))
+        .order_by(Incident.started_at.desc())
+        .limit(100)
+    ).all()
+    incidents = [
+        {
+            "monitor_name": name,
+            "status": incident.status,
+            "started_at": incident.started_at,
+            "resolved_at": incident.resolved_at,
+            "last_error": incident.last_error,
+        }
+        for incident, name in rows
+    ]
+    return TEMPLATES.TemplateResponse(
+        request=request,
+        name="incidents.html",
+        context={"request": request, "title": get_settings().site_title, "incidents": incidents},
     )
 
 
@@ -217,6 +264,38 @@ async def check_now(monitor_id: int, db: Session = Depends(get_db)):
     if not monitor:
         raise HTTPException(status_code=404, detail="Monitor not found")
     return await run_check(db, monitor)
+
+
+@app.get("/api/incidents", dependencies=[Depends(require_admin)])
+def list_incidents(
+    status: str | None = Query(default=None, pattern="^(open|resolved)$"),
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    query = select(Incident, Monitor.name).join(Monitor).order_by(Incident.started_at.desc())
+    if status:
+        query = query.where(Incident.status == status)
+    rows = db.execute(query.limit(limit)).all()
+    return [
+        {
+            "id": incident.id,
+            "monitor_id": incident.monitor_id,
+            "monitor_name": name,
+            "started_at": incident.started_at,
+            "resolved_at": incident.resolved_at,
+            "status": incident.status,
+            "last_error": incident.last_error,
+            "notified_down": incident.notified_down,
+            "notified_up": incident.notified_up,
+        }
+        for incident, name in rows
+    ]
+
+
+@app.post("/api/notifications/test", dependencies=[Depends(require_admin)])
+async def send_test_notification():
+    results = await test_notifications()
+    return {"configured": bool(results), "results": results}
 
 
 @app.get("/api/monitors/{monitor_id}/results", dependencies=[Depends(require_admin)])

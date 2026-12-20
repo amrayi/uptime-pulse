@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width">
+  <title>Incident history — {{ title }}</title>
+  <style>
+    body{font:16px system-ui;background:#f8fafc;color:#0f172a;margin:0}
+    main{max-width:900px;margin:4rem auto;padding:0 1rem}
+    li{background:white;border:1px solid #e2e8f0;border-radius:10px;padding:1rem;margin:1rem 0}
+  </style>
+</head>
+<body><main><h1>Incident history</h1>
+  {% for incident in incidents %}
+  <li><strong>{{ incident.monitor_name }}</strong> — {{ incident.status }}<br>
+      Started {{ incident.started_at }}{% if incident.resolved_at %} · Resolved {{ incident.resolved_at }}{% endif %}
+      {% if incident.last_error %}<p>{{ incident.last_error }}</p>{% endif %}</li>
+  {% else %}<p>No incidents recorded.</p>{% endfor %}
+</main></body>
+</html>

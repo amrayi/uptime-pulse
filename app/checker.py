@@ -6,6 +6,8 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.incidents import process_result
+from app.metrics import record_check
 from app.models import CheckResult, Monitor
 from app.security import assert_public_http_target
 
@@ -46,4 +48,13 @@ async def run_check(db: Session, monitor: Monitor) -> CheckResult:
     db.add(result)
     db.commit()
     db.refresh(result)
+    record_check(monitor.id, is_up, result.response_time_ms or 0)
+    try:
+        await process_result(db, monitor, result)
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).exception(
+            "Incident processing failed", extra={"monitor_id": monitor.id}
+        )
     return result
