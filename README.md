@@ -30,4 +30,16 @@ docker build -t uptime-pulse .
 docker run --rm -e PORT=8000 -e ADMIN_TOKEN='use-a-long-random-secret' -p 8000:8000 uptime-pulse
 ```
 
-The image runs as a non-root user and starts exactly one Uvicorn worker. Mount persistent storage or use managed PostgreSQL for production data once the database phase is implemented.
+The image runs as a non-root user and starts exactly one Uvicorn worker. The application applies Alembic migrations at startup. Use managed PostgreSQL for production data; SQLite is intended for local development. The workspace owner reports that Bavrik offers managed PostgreSQL and persistent volumes, and that outbound internet access is enabled. Those workspace-specific details have not been independently verified from the public docs.
+
+## Current MVP functionality
+
+- Admin API: `POST/GET /api/monitors`, `GET/PATCH/DELETE /api/monitors/{id}`, immediate check at `POST /api/monitors/{id}/check`, and result history at `GET /api/monitors/{id}/results`.
+- Admin auth: send `Authorization: Bearer $ADMIN_TOKEN`. The browser panel at `/admin` keeps the token in local storage; use it only on a trusted browser.
+- Public page at `/` and public JSON at `/api/status` show public monitor state and measured uptime for 24 hours, 7 days, and 30 days.
+- HTTP monitors are checked asynchronously; active monitors are restored from the database into APScheduler at startup. Unresolvable domains can be added and then register a failed check; private, loopback, link-local, and reserved destinations are rejected unless `ALLOW_PRIVATE_TARGETS=true`.
+- Result history older than `RETENTION_DAYS` is deleted daily. UTC timestamps are used.
+
+The scheduler runs in the web process, so keep exactly one worker and one service replica. If the platform sleeps the service, checks pause while it sleeps; use an always-on plan or an external scheduler for dependable uptime monitoring. This MVP currently supports HTTP monitors only; TCP/DNS/SSL, incidents/notifications, metrics, and badges remain later roadmap work.
+
+For tests and linting, install `requirements-dev.txt`, then run `pytest` and `ruff check app tests migrations`.

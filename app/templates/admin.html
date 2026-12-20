@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width">
+  <title>Uptime Pulse Admin</title>
+  <style>
+    body{font:16px system-ui;max-width:800px;margin:3rem auto;padding:0 1rem;color:#172033}
+    label{display:block;margin:.7rem 0}input{padding:.5rem;margin-left:.5rem}li{margin:.6rem 0}
+  </style>
+</head>
+<body>
+  <h1>Monitor admin</h1>
+  <label>Admin token <input id="token" type="password" autocomplete="current-password"></label>
+  <button id="save">Save token</button>
+  <h2>Add HTTP monitor</h2>
+  <form id="form">
+    <label>Name <input name="name" maxlength="100" required></label>
+    <label>URL <input name="target" type="url" required></label>
+    <label>Interval seconds <input name="interval_seconds" type="number" value="60" min="30"></label>
+    <button>Add monitor</button>
+  </form>
+  <p id="message" role="status"></p><h2>Monitors</h2><ul id="monitors"></ul>
+  <script src="/static/admin.js" defer></script>
+</body>
+</html>
