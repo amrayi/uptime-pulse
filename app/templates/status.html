@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width">
+  <title>{{ title }}</title>
+  <style>
+    body{font:16px system-ui;background:#f8fafc;color:#0f172a;margin:0}
+    main{max-width:900px;margin:4rem auto;padding:0 1rem}
+    article{background:white;border:1px solid #e2e8f0;border-radius:12px;padding:1rem 1.5rem;margin:1rem 0}
+    .bars{display:flex;gap:3px;height:28px}.bars i{flex:1;border-radius:3px}
+  </style>
+</head>
+<body>
+<main>
+  <h1>{{ title }}</h1>
+  {% for monitor in monitors %}
+  <article>
+    <h2><span style="color:{{ monitor.color }}">●</span> {{ monitor.name }} — {{ monitor.status }}</h2>
+    <p>Uptime: 24h {{ monitor.uptime[0] }} · 7d {{ monitor.uptime[1] }} · 30d {{ monitor.uptime[2] }}</p>
+    <div class="bars" aria-label="Recent check history">
+      {% for check in monitor.history %}<i title="{{ check }}" style="background:{{ '#16a34a' if check else '#dc2626' }}"></i>{% endfor %}
+    </div>
+  </article>
+  {% else %}<p>No public monitors configured.</p>{% endfor %}
+</main>
+</body>
+</html>
