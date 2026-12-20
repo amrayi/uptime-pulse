@@ -21,6 +21,8 @@ class Monitor(Base):
     timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
     expected_status: Mapped[int] = mapped_column(Integer, nullable=False, default=200)
     expected_keyword: Mapped[str | None] = mapped_column(String(250))
+    expected_value: Mapped[str | None] = mapped_column(String(255))
+    ssl_warning_sent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_public: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -3,6 +3,7 @@ import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from xml.sax.saxutils import escape as xml_escape
 
 from alembic import command
 from alembic.config import Config
@@ -21,8 +22,8 @@ from app.metrics import HTTP_REQUEST_DURATION, HTTP_REQUESTS_TOTAL, metrics_payl
 from app.models import CheckResult, Incident, Monitor
 from app.notifiers.base import test_notifications
 from app.scheduler import start_scheduler, stop_scheduler, sync_jobs
-from app.schemas import MonitorCreate, MonitorPatch, MonitorRead
-from app.security import assert_public_http_target
+from app.schemas import MonitorCreate, MonitorPatch, MonitorRead, validate_target_for_type
+from app.security import guard_monitor_target
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper())
 logger = logging.getLogger("uptime_pulse")
@@ -100,6 +101,54 @@ def public_status(db: Session = Depends(get_db)):
     return status
 
 
+@app.get("/badge/{monitor_id}.svg")
+def uptime_badge(
+    monitor_id: int,
+    period: str = Query(default="24h", pattern="^(24h|7d|30d)$"),
+    db: Session = Depends(get_db),
+):
+    monitor = db.get(Monitor, monitor_id)
+    if not monitor or not monitor.is_public:
+        raise HTTPException(status_code=404, detail="Public monitor not found")
+    days = {"24h": 1, "7d": 7, "30d": 30}[period]
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    rows = db.scalars(
+        select(CheckResult).where(
+            CheckResult.monitor_id == monitor_id,
+            CheckResult.checked_at >= cutoff,
+        )
+    ).all()
+    value = f"{sum(row.is_up for row in rows) / len(rows) * 100:.2f}%" if rows else "no data"
+    percent = sum(row.is_up for row in rows) / len(rows) * 100 if rows else None
+    color = (
+        "#16a34a"
+        if percent is not None and percent >= 99.5
+        else "#eab308"
+        if percent is not None and percent >= 95
+        else "#dc2626"
+        if percent is not None
+        else "#64748b"
+    )
+    label = xml_escape(f"{monitor.name} uptime", {'"': "&quot;", "'": "&apos;"})
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="220" height="20" role="img" '
+        f'aria-label="{label}: {xml_escape(value)}">'
+        '<defs><linearGradient id="g"><stop offset="0" stop-color="#555"/>'
+        '<stop offset="1" stop-color="#333"/></linearGradient></defs>'
+        '<rect width="220" height="20" rx="3" fill="url(#g)"/>'
+        f'<rect x="132" width="88" height="20" rx="3" fill="{color}"/>'
+        f'<text x="66" y="14" fill="#fff" text-anchor="middle" font-size="11">{label}</text>'
+        '<text x="176" y="14" fill="#fff" text-anchor="middle" font-size="11">'
+        f"{xml_escape(value)}</text>"
+        "</svg>"
+    )
+    return Response(
+        content=svg,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=60"},
+    )
+
+
 @app.get("/", response_class=HTMLResponse)
 def status_page(request: Request, db: Session = Depends(get_db)):
     monitors = db.scalars(select(Monitor).where(Monitor.is_public.is_(True))).all()
@@ -135,13 +184,20 @@ def status_page(request: Request, db: Session = Depends(get_db)):
                     matching.append(result)
             ratio = sum(row.is_up for row in matching) / len(matching) * 100 if matching else None
             uptime_values.append(f"{ratio:.2f}%" if ratio is not None else "No data")
+        recent = list(reversed(results[:48]))
+        max_response = max((row.response_time_ms or 0 for row in recent), default=0) or 1
+        response_points = [
+            f"{index * 12.5:.1f},{90 - (row.response_time_ms or 0) / max_response * 80:.1f}"
+            for index, row in enumerate(recent)
+        ]
         cards.append(
             {
                 "name": monitor.name,
                 "status": state,
                 "color": state_color,
                 "uptime": uptime_values,
-                "history": [row.is_up for row in reversed(results[:48])],
+                "history": [row.is_up for row in recent],
+                "response_points": " ".join(response_points),
             }
         )
     return TEMPLATES.TemplateResponse(
@@ -200,7 +256,9 @@ def create_monitor(payload: MonitorCreate, db: Session = Depends(get_db)):
     count = db.scalar(select(func.count()).select_from(Monitor)) or 0
     if count >= settings.max_monitors:
         raise HTTPException(status_code=422, detail="Monitor limit reached")
-    assert_public_http_target(payload.target, settings.allow_private_targets, allow_unresolved=True)
+    guard_monitor_target(
+        payload.type, payload.target, settings.allow_private_targets, allow_unresolved=True
+    )
     monitor_data = payload.model_dump()
     monitor_data["interval_seconds"] = interval
     monitor = Monitor(**monitor_data)
@@ -236,10 +294,20 @@ def update_monitor(monitor_id: int, payload: MonitorPatch, db: Session = Depends
     values = payload.model_dump(exclude_unset=True)
     if values.get("interval_seconds", monitor.interval_seconds) < get_settings().min_interval:
         raise HTTPException(status_code=422, detail="interval below configured minimum")
-    if "target" in values:
-        assert_public_http_target(
-            values["target"], get_settings().allow_private_targets, allow_unresolved=True
+    monitor_type = values.get("type", monitor.type)
+    target = values.get("target", monitor.target)
+    if "target" in values or "type" in values:
+        try:
+            target = validate_target_for_type(monitor_type, target)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        guard_monitor_target(
+            monitor_type,
+            target,
+            get_settings().allow_private_targets,
+            allow_unresolved=True,
         )
+        values["target"] = target
     for key, value in values.items():
         setattr(monitor, key, value)
     db.commit()

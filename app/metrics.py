@@ -10,6 +10,9 @@ HTTP_REQUEST_DURATION = Histogram(
     "uptime_http_request_duration_seconds", "API request duration", ["method", "path"]
 )
 SCHEDULER_JOBS = Gauge("uptime_scheduler_jobs", "Number of scheduled jobs")
+SSL_DAYS_REMAINING = Gauge(
+    "uptime_ssl_days_remaining", "Days remaining before the TLS certificate expires", ["monitor"]
+)
 
 
 def record_check(monitor_id: int, is_up: bool, duration_ms: float) -> None:
@@ -18,6 +21,10 @@ def record_check(monitor_id: int, is_up: bool, duration_ms: float) -> None:
     CHECKS_TOTAL.labels(monitor=monitor, result=result).inc()
     CHECK_DURATION.labels(monitor=monitor).observe(duration_ms / 1000)
     MONITOR_UP.labels(monitor=monitor).set(1 if is_up else 0)
+
+
+def record_ssl_days(monitor_id: int, days_remaining: int) -> None:
+    SSL_DAYS_REMAINING.labels(monitor=str(monitor_id)).set(days_remaining)
 
 
 def metrics_payload() -> tuple[bytes, str]:
