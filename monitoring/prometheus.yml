@@ -14,6 +14,6 @@ scrape_configs:
           - p-uptime-pulse.apps.bavrik.ir
     # If METRICS_TOKEN is configured on the app, add the following and create
     # this file on the Prometheus host with the token (never commit that file):
-    # authorization:
-    #   type: Bearer
-    #   credentials_file: /etc/prometheus/secrets/uptime-pulse-metrics-token
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/secrets/uptime-pulse-metrics-token
