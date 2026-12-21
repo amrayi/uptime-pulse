@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     telegram_chat_id: str = ""
     discord_webhook_url: str = ""
     generic_webhook_url: str = ""
+    metrics_token: str = ""
 
     @property
     def sqlalchemy_database_url(self) -> str:

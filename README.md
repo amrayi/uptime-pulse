@@ -73,6 +73,7 @@ All configuration is environment-based. Never commit `.env`, database credential
 | `GENERIC_WEBHOOK_URL` | empty | Generic JSON webhook endpoint. |
 | `LOG_LEVEL` | `INFO` | Python logging level. |
 | `MAX_MONITORS` | `50` | Maximum number of monitors per service. |
+| `METRICS_TOKEN` | empty | Optional Bearer token for `/metrics`; when absent, metrics are public. |
 
 Notification adapters retry three times with exponential backoff. A notifier failure is logged without failing the monitor check. Admin endpoints use a basic in-memory per-client rate limit; it resets on restart and is not a distributed rate limiter.
 
@@ -83,7 +84,7 @@ Public:
 - `GET /` — public status page.
 - `GET /api/status` — JSON status for public monitors.
 - `GET /health` — application/database health.
-- `GET /metrics` — Prometheus exposition format. This endpoint is public in this release; restrict it at the edge if needed.
+- `GET /metrics` — Prometheus exposition format. Set `METRICS_TOKEN` to require `Authorization: Bearer <METRICS_TOKEN>`; when unset, the endpoint is public.
 - `GET /badge/{monitor_id}.svg?period=24h|7d|30d` — cached SVG badge for a public monitor.
 - `GET /incidents` — recent incidents for public monitors.
 
@@ -105,14 +106,24 @@ Replace the domain and monitor ID with your deployed service and a public monito
 ![Uptime](https://status.example.com/badge/1.svg?period=24h)
 ```
 
+## Prometheus and Grafana (phase 6)
+
+A starter Prometheus scrape configuration, alert rules, and Grafana dashboard are in `monitoring/`:
+
+- `monitoring/prometheus.yml` scrapes the deployed HTTPS target every 30 seconds and loads `uptime-pulse-alerts.yml`.
+- `monitoring/uptime-pulse-alerts.yml` includes scrape outage, monitored-target down, elevated failure rate, and TLS-expiry alerts. Configure an Alertmanager receiver separately to deliver alerts.
+- Import `monitoring/grafana-dashboard.json` in Grafana and select the Prometheus data source that scrapes this service.
+
+If `METRICS_TOKEN` is set on the application, uncomment the `authorization.credentials_file` block in the Prometheus config and create the referenced token file on the Prometheus host. Do not commit that file or its contents. The scrape target is the public Bavrik domain; change it if the service domain changes. Never place a token in the Prometheus YAML.
+
 ## Bavrik deployment notes and assumptions
 
 The public Bavrik docs state that the service receives `PORT` (documented default 3000), must bind to `0.0.0.0`, supports a configurable health path, and builds a root `Dockerfile`. Configure the runtime port to match the injected `PORT`, and set the health path to `/health`.
 
-The project owner reports that their workspace offers managed PostgreSQL and persistent volumes, permits outbound internet, and has 256 MB RAM on the free tier. Those workspace-specific details are owner-provided and have not been independently verified against public platform docs. Create managed PostgreSQL in the panel and configure `DATABASE_URL` as a runtime secret before production use. The owner also reports that free-tier services may sleep; in-process scheduling is not reliable during sleep.
+The project owner reports that managed PostgreSQL is not included in their free tier and that the service is deployed at `https://p-uptime-pulse.apps.bavrik.ir/`. The owner also reports a 256 MB free-tier memory limit and that free-tier services may sleep. These workspace-specific details are owner-provided and have not been independently verified through the public platform API. The app defaults to a local SQLite file at `./data/pulse.db`; without a persistent volume, this file and monitor history may be lost when the container is replaced. For durable history, attach a persistent volume at `/app/data` or use an external managed database. In-process checks pause while the service sleeps.
 
-The Docker build uses `python:3.12-slim` and pip. Public docs say base images are mirrored internally, but availability of this specific image and package-index access should be verified by the workspace build. A deployment/live-domain test has not been performed by this repository's CI.
+The Docker build uses `python:3.12-slim` and pip. Public docs say base images are mirrored internally, but availability of this specific image and package-index access should be validated by the workspace build. CI verifies Docker builds, but does not scrape the live deployment.
 
 ## Roadmap gaps
 
-This repository is not yet a substitute for a managed, multi-replica monitoring platform. The scheduler is single-process; rate limiting is in-memory; `/metrics` has no built-in token auth; notifications are best-effort; and live Bavrik deployment, real notification credentials, production PostgreSQL, and Prometheus/Grafana scraping must be configured and validated by the operator. Never put real secrets in issues, commits, or README examples.
+This repository is not yet a substitute for a managed, multi-replica monitoring platform. The scheduler is single-process; rate limiting is in-memory; notifications are best-effort; and a persistent volume or external database, actual notification credentials, Prometheus/Grafana runtime, and Alertmanager receiver must be configured by the operator. `METRICS_TOKEN` is optional and must also be configured as a Prometheus secret when enabled. Never put real secrets in issues, commits, or README examples.

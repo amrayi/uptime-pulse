@@ -1,5 +1,6 @@
 import logging
 import os
+import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -64,7 +65,13 @@ async def collect_api_metrics(request: Request, call_next):
 
 
 @app.get("/metrics")
-def metrics():
+def metrics(request: Request):
+    token = get_settings().metrics_token
+    if token:
+        authorization = request.headers.get("Authorization", "")
+        supplied = authorization.removeprefix("Bearer ")
+        if not authorization.startswith("Bearer ") or not secrets.compare_digest(supplied, token):
+            raise HTTPException(status_code=401, detail="Invalid metrics token")
     payload, content_type = metrics_payload()
     return Response(content=payload, media_type=content_type)
 
