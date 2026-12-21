@@ -11,6 +11,20 @@ Uptime Pulse is a single-service uptime monitor with a public status page. It pe
 - Alembic schema migrations run during application startup; SQLAlchemy supports SQLite for development and PostgreSQL for production.
 - Scheduled result retention, Prometheus metrics at `/metrics`, uptime SVG badges, and incident notifications after a configurable consecutive-failure threshold.
 
+## Screenshots
+
+Screenshots are stored in `docs/screenshots/` and illustrate the application and its monitoring setup. Add the files using these exact names:
+
+| File | What it shows |
+| --- | --- |
+| `docs/screenshots/status-page.png` | Public Uptime Pulse status page with sample monitors and recent results. |
+| `docs/screenshots/admin-monitors.png` | Admin page listing configured monitors. Hide the admin-token field before capturing. |
+| `docs/screenshots/prometheus-targets.png` | Prometheus Targets page with the `uptime-pulse` scrape target showing `UP`. |
+| `docs/screenshots/grafana-dashboard.png` | Grafana Uptime Pulse dashboard with monitor state, check rate, latency, and TLS expiry. |
+| `docs/screenshots/alertmanager-email.png` | Optional proof of a test alert email; redact personal addresses and message identifiers. |
+
+Do not include passwords, App Passwords, bearer tokens, authorization headers, or other secrets in screenshots. Blur personal addresses and any private hostnames where appropriate.
+
 ## Architecture and process model
 
 FastAPI serves the public page, admin interface, REST API, health check, metrics, and badge. SQLAlchemy persists monitors, checks, and incidents. APScheduler runs within the same application process and uses async checkers. HTTP/DNS/TCP/TLS checks share a result pipeline; incident transitions and notifier adapters are applied after each result.
@@ -106,15 +120,25 @@ Replace the domain and monitor ID with your deployed service and a public monito
 ![Uptime](https://status.example.com/badge/1.svg?period=24h)
 ```
 
-## Prometheus and Grafana (phase 6)
+## Prometheus, Grafana, and alerting
 
 A starter Prometheus scrape configuration, alert rules, and Grafana dashboard are in `monitoring/`:
 
 - `monitoring/prometheus.yml` scrapes the deployed HTTPS target every 30 seconds and loads `uptime-pulse-alerts.yml`.
-- `monitoring/uptime-pulse-alerts.yml` includes scrape outage, monitored-target down, elevated failure rate, and TLS-expiry alerts. Configure an Alertmanager receiver separately to deliver alerts.
-- Import `monitoring/grafana-dashboard.json` in Grafana and select the Prometheus data source that scrapes this service.
+- `monitoring/uptime-pulse-alerts.yml` defines alerts for scrape outages, monitored targets being down, elevated check failure rates, and TLS certificates nearing expiry.
+- `monitoring/grafana-dashboard.json` is an importable dashboard. Add the Prometheus data source in Grafana, import this JSON, and select that data source when prompted.
 
-If `METRICS_TOKEN` is set on the application, uncomment the `authorization.credentials_file` block in the Prometheus config and create the referenced token file on the Prometheus host. Do not commit that file or its contents. The scrape target is the public Bavrik domain; change it if the service domain changes. Never place a token in the Prometheus YAML.
+Prometheus and Grafana are separate services; installing or deploying Uptime Pulse does not install them. Run Prometheus on a host that can reach the public service. If the laptop hosting Prometheus sleeps, shuts down, or loses connectivity, scrapes and alerts pause.
+
+### Protecting the metrics endpoint
+
+If `METRICS_TOKEN` is set on the application, uncomment the `authorization` block in `monitoring/prometheus.yml` and create the referenced credentials file on the Prometheus host. The file must contain the exact token value, be readable by the Prometheus service account, and must never be committed. Never put the token directly in the YAML, README, screenshots, or chat. Change the scrape target if the deployed service domain changes.
+
+### Email notifications with Alertmanager
+
+Prometheus evaluates the rules but does not deliver email itself. Install and run Alertmanager separately, configure the `alerting.alertmanagers` section in Prometheus to point to it (for a local install, commonly `localhost:9093`), and configure an email receiver in Alertmanager. For Gmail SMTP, use `smtp.gmail.com:587` and a Google App Password for the sending account; do not use the account's normal password. Keep SMTP credentials only in the local Alertmanager configuration, restrict that file's permissions, and never commit it. Validate both configuration files and restart the services after changes. A delivered test alert verifies the end-to-end notification route; it does not guarantee delivery while the monitoring host is offline.
+
+The `UptimePulseSslExpiringSoon` rule fires when the monitored certificate has fewer than 14 days remaining. The TLS dashboard panel remains empty until an SSL or HTTPS monitor has produced a TLS-expiry metric.
 
 ## Bavrik deployment notes and assumptions
 
