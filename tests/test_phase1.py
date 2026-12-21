@@ -187,6 +187,18 @@ def test_notification_test_endpoint(client):
     assert response.json()["configured"] is False
 
 
+def test_metrics_endpoint_can_require_bearer_token(client, monkeypatch):
+    from app.config import Settings
+
+    settings = Settings(admin_token="test-token", metrics_token="metrics-secret")
+    monkeypatch.setattr("app.main.get_settings", lambda: settings)
+    assert client.get("/metrics").status_code == 401
+    assert client.get("/metrics", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    protected = client.get("/metrics", headers={"Authorization": "Bearer metrics-secret"})
+    assert protected.status_code == 200
+    assert "uptime_monitor_up" in protected.text
+
+
 def test_metrics_endpoint_exposes_prometheus_metrics(client):
     response = client.get("/metrics")
     assert response.status_code == 200

@@ -1,0 +1,42 @@
+groups:
+  - name: uptime-pulse
+    rules:
+      - alert: UptimePulseScrapeUnavailable
+        expr: up{job="uptime-pulse"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Prometheus cannot scrape Uptime Pulse
+          description: The Uptime Pulse /metrics endpoint has been unavailable for more than two minutes.
+
+      - alert: UptimePulseMonitorDown
+        expr: uptime_monitor_up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: A monitored target is down
+          description: "Monitor {{ $labels.monitor }} has reported down for at least two minutes."
+
+      - alert: UptimePulseHighCheckFailureRate
+        expr: >-
+          sum by (monitor) (rate(uptime_check_total{result="down"}[10m]))
+          /
+          clamp_min(sum by (monitor) (rate(uptime_check_total[10m])), 0.001)
+          > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Elevated check failure rate
+          description: "Monitor {{ $labels.monitor }} has more than 10% failed checks over ten minutes."
+
+      - alert: UptimePulseSslExpiringSoon
+        expr: uptime_ssl_days_remaining < 14
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: TLS certificate is close to expiry
+          description: "Monitor {{ $labels.monitor }} certificate expires in {{ $value }} days."
