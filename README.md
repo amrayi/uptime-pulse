@@ -13,17 +13,27 @@ Uptime Pulse is a single-service uptime monitor with a public status page. It pe
 
 ## Screenshots
 
-Screenshots are stored in `docs/screenshots/` and illustrate the application and its monitoring setup. Add the files using these exact names:
+The screenshots below show the public status page, configured monitors, Prometheus scrape health, Grafana dashboard, and a delivered email alert. Before adding screenshots, redact passwords, App Passwords, bearer tokens, authorization headers, personal email addresses, and private hostnames.
 
-| File | What it shows |
-| --- | --- |
-| `docs/screenshots/status-page.png` | Public Uptime Pulse status page with sample monitors and recent results. |
-| `docs/screenshots/admin-monitors.png` | Admin page listing configured monitors. Hide the admin-token field before capturing. |
-| `docs/screenshots/prometheus-targets.png` | Prometheus Targets page with the `uptime-pulse` scrape target showing `UP`. |
-| `docs/screenshots/grafana-dashboard.png` | Grafana Uptime Pulse dashboard with monitor state, check rate, latency, and TLS expiry. |
-| `docs/screenshots/alertmanager-email.png` | Optional proof of a test alert email; redact personal addresses and message identifiers. |
+### Public status page
 
-Do not include passwords, App Passwords, bearer tokens, authorization headers, or other secrets in screenshots. Blur personal addresses and any private hostnames where appropriate.
+![Uptime Pulse public status page](docs/screenshots/status-page.png)
+
+### Configured monitors
+
+![Uptime Pulse admin monitors](docs/screenshots/admin-monitors.png)
+
+### Prometheus scrape target
+
+![Prometheus Targets showing Uptime Pulse as UP](docs/screenshots/prometheus-targets.png)
+
+### Grafana dashboard
+
+![Grafana Uptime Pulse dashboard](docs/screenshots/grafana-dashboard.png)
+
+### Email alert delivery
+
+![Example Uptime Pulse email alert](docs/screenshots/alertmanager-email.png)
 
 ## Architecture and process model
 
